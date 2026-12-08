@@ -8,6 +8,10 @@
 ![platform](https://img.shields.io/badge/plateforme-Windows%2010%20%2F%2011-0078d4)
 ![python](https://img.shields.io/badge/python-3.12-3776ab)
 ![qt](https://img.shields.io/badge/UI-PyQt5%20%2B%20WebEngine-41cd52)
+[![release](https://img.shields.io/github/v/release/ZeRwYXX/sftp-explorer?color=22c55e&label=t%C3%A9l%C3%A9charger)](https://github.com/ZeRwYXX/sftp-explorer/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/ZeRwYXX/sftp-explorer/total?color=f59e0b)](https://github.com/ZeRwYXX/sftp-explorer/releases)
+
+### [⬇️ Télécharger la dernière version](https://github.com/ZeRwYXX/sftp-explorer/releases/latest)
 
 </div>
 
@@ -24,6 +28,18 @@
 - 🖥️ **Interface moderne** sans bordure (HTML/CSS/JS dans Qt WebEngine) : connexions, journal d'activité, paramètres.
 - 🧹 **Maintenance** : purge de tous les lecteurs réseau fantômes, migration des anciennes configurations.
 - ♻️ **Reprise des montages** encore actifs après un redémarrage de l'application.
+
+## ⬇️ Installation
+
+Rendez-vous sur la page [**Releases**](https://github.com/ZeRwYXX/sftp-explorer/releases/latest) :
+
+| Fichier | Pour qui |
+|---|---|
+| `SFTP-Explorer-Setup-x.y.z.exe` | **Recommandé** — installateur (sans droits admin, raccourcis, désinstallation propre) |
+| `SFTP-Explorer-x.y.z-portable.zip` | Version portable, à décompresser et lancer |
+| `Source code (zip / tar.gz)` | Code source |
+
+> Windows SmartScreen peut afficher un avertissement car l'exécutable n'est pas signé : cliquez sur **Informations complémentaires → Exécuter quand même**.
 
 ## 📦 Prérequis
 
@@ -51,17 +67,21 @@ Options :
 | `SFTPX_DATA_DIR` | Dossier de données personnalisé (par défaut `%APPDATA%\SFTP Explorer`) |
 | `SFTPX_DEBUG=1` | Affiche les logs JavaScript de l'interface dans la console |
 
-## 🛠️ Compiler l'exécutable
+## 🛠️ Compiler l'exécutable et l'installateur
+
+Prérequis : `pip install -r requirements.txt` et [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`).
 
 ```powershell
-py -3.12 -m PyInstaller --noconsole --name "SFTP Explorer" --add-data "ui;ui" main.py
+.\build.ps1
 ```
 
-Le résultat se trouve dans `dist\SFTP Explorer\`.
+Produit dans `dist\` : le dossier de l'application, la version portable `.zip` et l'installateur `SFTP-Explorer-Setup-x.y.z.exe`.
 
 ## 🗃️ Structure du projet
 
 ```
+├─ build.ps1           Build complet (exe + portable + installateur)
+├─ packaging/          Script Inno Setup + génération de l'icône
 ├─ main.py             Fenêtre, icône de notification, pont JS ↔ Python (QWebChannel), instance unique
 ├─ sftpx/
 │  ├─ __init__.py      Nom et version
