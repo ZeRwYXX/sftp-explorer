@@ -108,6 +108,81 @@ def used_drives():
     return [chr(65 + i) for i in range(26) if mask & (1 << i)]
 
 
+# --- Cible du montage : lettre de lecteur ou dossier local ---------------------
+FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+
+def default_folder(name):
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", name or "").strip(" .") or "SFTP"
+    return str(Path.home() / "SFTP" / safe)
+
+
+def mount_target(sess):
+    """'P:' pour un lecteur, chemin absolu pour un montage dans un dossier."""
+    if sess.get("mountType") == "folder":
+        raw = sess.get("folder") or default_folder(sess.get("name"))
+        return os.path.abspath(os.path.expandvars(os.path.expanduser(raw)))
+    return (sess.get("drive") or "P").strip().upper().rstrip(":")[:1] + ":"
+
+
+def is_folder_target(target):
+    return not (len(target) == 2 and target[1] == ":")
+
+
+def target_label(target):
+    return f"Dossier {target}" if is_folder_target(target) else f"Lecteur {target}"
+
+
+def _is_reparse(path):
+    try: return bool(os.lstat(path).st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+    except OSError: return False
+
+
+def target_present(target):
+    """Le montage est-il visible ? (lettre présente / dossier devenu point de montage)."""
+    if not target:
+        return False
+    if is_folder_target(target):
+        if not _is_reparse(target):
+            return False
+        try: return os.path.isdir(target)
+        except OSError: return False
+    return check_drive(target[0])
+
+
+def _prepare_folder(target):
+    """WinFsp crée lui-même le point de montage : le dossier ne doit pas exister."""
+    p = Path(target)
+    if len(p.parts) < 2:
+        return "Choisissez un dossier, pas la racine d'un disque."
+    try: p.parent.mkdir(parents=True, exist_ok=True)
+    except Exception as e: return f"Impossible de créer {p.parent} : {e}"
+    if os.path.lexists(target):
+        if target_present(target):
+            return f"Le dossier {target} est déjà un montage actif."
+        try:
+            if _is_reparse(target) or (p.is_dir() and not any(p.iterdir())):
+                os.rmdir(target)  # ancien point de montage ou dossier vide : on le libère
+            else:
+                return f"Le dossier {target} existe déjà et n'est pas vide."
+        except Exception as e:
+            return f"Impossible de libérer {target} : {e}"
+    return None
+
+
+def _cleanup_folder(target):
+    """Retire le point de montage resté orphelin après l'arrêt de rclone."""
+    for _ in range(10):
+        if not os.path.lexists(target):
+            return
+        try:
+            if _is_reparse(target) or (os.path.isdir(target) and not os.listdir(target)):
+                os.rmdir(target)
+            return
+        except OSError:
+            time.sleep(0.3)
+
+
 def probe(host, port, timeout=6):
     """Test TCP + bannière SSH. Renvoie (ok, latence_ms, bannière_ou_erreur)."""
     t0 = time.perf_counter()
@@ -185,21 +260,32 @@ def _log_tail(log_p):
 
 
 def do_mount(sess, pwd, cancel=None):
-    """Monte la session. Renvoie (ok, message, process)."""
-    drive = (sess.get("drive") or "P").strip().upper().rstrip(":")
-    if not drive or len(drive) != 1 or not drive.isalpha():
-        return False, f"Lettre invalide : '{drive}'", None
+    """Monte la session (lecteur réseau, lecteur local ou dossier). Renvoie (ok, message, process)."""
+    mtype = sess.get("mountType") or "network"
+    target = mount_target(sess)
+    if is_folder_target(target):
+        if mtype != "folder": return False, f"Lettre invalide : '{target}'", None
+    elif not target[0].isalpha():
+        return False, f"Lettre invalide : '{target}'", None
     if not winfsp_available(): return False, "WinFsp n'est pas installé.", None
     rc = find_rclone()
     if not rc: return False, "rclone introuvable.", None
     if not clean_host(sess.get("host", "")): return False, "Adresse du serveur manquante.", None
-    if check_drive(drive): return False, f"Le lecteur {drive}: est déjà utilisé.", None
+    if is_folder_target(target):
+        err = _prepare_folder(target)
+        if err: return False, err, None
+    elif check_drive(target[0]):
+        return False, f"Le lecteur {target} est déjà utilisé.", None
     env, err = _rclone_env(sess, pwd)
     if err: return False, err, None
-    log_p = Path(tempfile.gettempdir()) / f"sftp_rclone_{drive}.log"
-    cmd = [rc, "--config", _empty_config(), "mount", f"{REMOTE}:{sess.get('path') or '/'}", f"{drive}:",
-           "--vfs-cache-mode", sess.get("cacheMode") or "off", "--no-modtime", "--network-mode",
+    tag = target[0] if not is_folder_target(target) else re.sub(r"\W+", "_", sess.get("name") or "dir")
+    log_p = Path(tempfile.gettempdir()) / f"sftp_rclone_{tag}.log"
+    cmd = [rc, "--config", _empty_config(), "mount", f"{REMOTE}:{sess.get('path') or '/'}", target,
+           "--vfs-cache-mode", sess.get("cacheMode") or "off", "--no-modtime",
            "--volname", sess.get("name") or "SFTP", "--log-file", str(log_p), "--log-level", "INFO"]
+    # Lecteur réseau : visible comme \\server\… ; certains outils (ex. Claude) refusent ces chemins.
+    # Lecteur local et dossier : vus comme un disque / dossier local ordinaire.
+    if mtype == "network": cmd.append("--network-mode")
     if sess.get("readOnly"): cmd.append("--read-only")
     try:
         if log_p.exists(): log_p.unlink()
@@ -214,8 +300,9 @@ def do_mount(sess, pwd, cancel=None):
             kill_proc(proc); return False, "Annulé", None
         if proc.poll() is not None:
             return False, _log_tail(log_p) or f"rclone a quitté (code {proc.returncode})", None
-        if check_drive(drive): return True, "", proc
+        if target_present(target): return True, "", proc
     kill_proc(proc)
+    if is_folder_target(target): _cleanup_folder(target)
     return False, _log_tail(log_p) or "Délai dépassé (30 s).", None
 
 
@@ -248,10 +335,20 @@ def kill_proc(proc):
     except Exception: pass
 
 
-def do_unmount(drive, proc=None):
+def normalize_target(t):
+    """Compatibilité : les anciennes versions stockaient la lettre seule ('P')."""
+    t = (t or "").strip()
+    return t.upper() + ":" if len(t) == 1 and t.isalpha() else t
+
+
+def do_unmount(target, proc=None):
+    target = normalize_target(target)
     if proc: kill_proc(proc)
+    if is_folder_target(target):
+        _cleanup_folder(target)
+        return
     try:
-        subprocess.run(["net", "use", f"{drive}:", "/delete", "/yes"],
+        subprocess.run(["net", "use", target, "/delete", "/yes"],
                        capture_output=True, creationflags=NO_WINDOW)
     except Exception: pass
 
@@ -280,14 +377,14 @@ class PidProc:
             time.sleep(0.2)
 
 
-def adopt(pid, drive):
-    """Retrouve un montage encore actif (pid rclone vivant + lecteur présent)."""
+def adopt(pid, target):
+    """Retrouve un montage encore actif (pid rclone vivant + lecteur / dossier présent)."""
     try:
         r = subprocess.run(["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV", "/NH"],
                            capture_output=True, text=True, creationflags=NO_WINDOW)
         if "rclone" not in r.stdout.lower(): return None
     except Exception: return None
-    return PidProc(int(pid)) if check_drive(drive) else None
+    return PidProc(int(pid)) if target_present(normalize_target(target)) else None
 
 
 def purge_all_mounts(procs=()):

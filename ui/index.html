@@ -140,10 +140,21 @@
       <div class="hint" id="h-pwd"></div>
     </div>
 
-    <div class="group-title">Lecteur Windows</div>
+    <div class="group-title">Montage Windows</div>
+    <div class="segmented" id="f-mount">
+      <button type="button" data-mount="network" class="active">Lecteur réseau</button>
+      <button type="button" data-mount="local">Lecteur local</button>
+      <button type="button" data-mount="folder">Dossier local</button>
+    </div>
+    <div class="hint" id="h-mount"></div>
     <div class="row">
-      <div class="field w-drive"><label for="f-drive">Lettre</label><div class="select"><select id="f-drive"></select></div></div>
+      <div class="field w-drive" id="fg-drive"><label for="f-drive">Lettre</label><div class="select"><select id="f-drive"></select></div></div>
       <div class="field grow"><label for="f-path">Chemin distant</label><input id="f-path" type="text" placeholder="/home/container" spellcheck="false"></div>
+    </div>
+    <div class="field" id="fg-folder" hidden>
+      <label for="f-folder">Dossier de montage</label>
+      <div class="input-btn"><input id="f-folder" type="text" placeholder="" spellcheck="false"><button type="button" class="btn ghost" data-act="pickFolder">Parcourir</button></div>
+      <div class="hint">Le dossier ne doit pas exister (ou être vide) : il est créé à la connexion et retiré à la déconnexion.</div>
     </div>
     <div class="field"><label for="f-cache">Cache local (VFS)</label>
       <div class="select"><select id="f-cache">

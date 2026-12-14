@@ -2,7 +2,7 @@
 ; Compilé par build.ps1 (ISCC /DAppVersion=x.y.z)
 
 #ifndef AppVersion
-  #define AppVersion "3.0.0"
+  #define AppVersion "3.1.0"
 #endif
 #define AppName "SFTP Explorer"
 #define AppExe "SFTP Explorer.exe"

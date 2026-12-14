@@ -6,7 +6,7 @@ from PyQt5.QtGui import QColor
 from PyQt5.QtNetwork import QLocalServer, QLocalSocket
 from PyQt5.QtWebEngineWidgets import QWebEngineView, QWebEngineScript, QWebEnginePage
 from PyQt5.QtWebChannel import QWebChannel
-from sftpx import APP_NAME, VERSION, store
+from sftpx import APP_NAME, VERSION, store, core
 from sftpx.manager import Manager
 from sftpx.icons import app_icon
 
@@ -55,6 +55,15 @@ class Bridge(QObject):
         start = str(Path.home() / ".ssh") if (Path.home() / ".ssh").exists() else str(Path.home())
         path, _ = QFileDialog.getOpenFileName(self._win, "Choisir une clé privée SSH", start, "Tous les fichiers (*)")
         return path
+
+    def api_pickFolder(self, a):
+        """Choisit le dossier PARENT ; le point de montage est <parent>\\<nom de session> (WinFsp le crée)."""
+        start = str(Path.home() / "SFTP") if (Path.home() / "SFTP").exists() else str(Path.home())
+        parent = QFileDialog.getExistingDirectory(self._win, "Dossier dans lequel monter la session", start)
+        if not parent:
+            return ""
+        name = core.default_folder(a.get("name") or "SFTP").split(os.sep)[-1]
+        return str(Path(parent) / name)
 
     def api_setSettings(self, a): self._m.set_settings(a)
     def api_installDeps(self, a): self._m.install_deps()
@@ -188,7 +197,7 @@ class Tray(QSystemTrayIcon):
         for s in self._m.sessions:
             st = self._m._rt(s["id"])["status"]
             if st == "mounted":
-                m.addAction(f"●  {s['name']}  ({s['drive']}:) — Déconnecter",
+                m.addAction(f"●  {s['name']}  ({self._m._rt(s['id'])['drive']}) — Déconnecter",
                             lambda sid=s["id"]: self._m.disconnect(sid))
             elif st in ("connecting", "retry"):
                 m.addAction(f"◌  {s['name']} — Annuler", lambda sid=s["id"]: self._m.disconnect(sid))

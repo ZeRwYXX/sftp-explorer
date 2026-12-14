@@ -171,10 +171,14 @@ function renderConnections() {
         <div class="avatar" style="background:linear-gradient(135deg,hsl(${h},60%,48%),hsl(${(h + 40) % 360},65%,38%))">${esc(initials(s.name))}</div>
         <div class="card-id"><div class="card-name">${esc(s.name)}</div>
           <div class="card-host">${esc(s.user || '—')}@${esc(s.host || '—')}:${esc(s.port)}</div></div>
-        <div class="drive" title="Lecteur ${esc(s.drive)}:">${esc(s.drive)}:</div>
+        ${s.mountType === 'folder'
+          ? `<div class="drive" title="Dossier ${esc(targetLabel(s))}">${ICON.folder}</div>`
+          : `<div class="drive" title="${s.mountType === 'local' ? 'Lecteur local' : 'Lecteur réseau'} ${esc(s.drive)}:">${esc(s.drive)}:</div>`}
       </div>
       <div class="card-meta">
         <span class="tag mono" title="Chemin distant">${esc(s.path)}</span>
+        ${s.mountType === 'folder' ? `<span class="tag mono" title="Dossier local">${esc(targetLabel(s))}</span>` : ''}
+        ${s.mountType === 'local' ? '<span class="tag">Lecteur local</span>' : ''}
         ${s.autoConnect ? '<span class="tag a">Auto au démarrage</span>' : ''}
         ${s.autoReconnect ? '<span class="tag">Reconnexion</span>' : ''}
         ${s.readOnly ? '<span class="tag">Lecture seule</span>' : ''}
@@ -309,9 +313,32 @@ function setProto(proto, adjustPort) {
   $('f-port').placeholder = DEFAULT_PORTS[proto];
 }
 
+const MOUNT_HINTS = {
+  network: 'Visible comme un partage réseau (\\\\server\\…). Certains outils refusent ce type de chemin (ex. Claude Code, certains IDE).',
+  local: 'Visible comme un disque local ordinaire sur la même lettre : accepté par les outils qui refusent les lecteurs réseau.',
+  folder: 'Monté dans un dossier local (ex. C:\\Users\\vous\\SFTP\\Serveur) : un chemin absolu normal, idéal pour Claude Code et les IDE.',
+};
+function defaultFolder(name) {
+  const safe = (name || '').replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_').replace(/^[ .]+|[ .]+$/g, '') || 'SFTP';
+  return '%USERPROFILE%\\SFTP\\' + safe;
+}
+function setMount(mode) {
+  ui.mount = mode;
+  document.querySelectorAll('#f-mount button').forEach(b => b.classList.toggle('active', b.dataset.mount === mode));
+  $('fg-drive').hidden = mode === 'folder';
+  $('fg-folder').hidden = mode !== 'folder';
+  $('h-mount').textContent = MOUNT_HINTS[mode] || '';
+  $('f-folder').placeholder = defaultFolder($('f-name').value.trim());
+}
+function targetLabel(s) {
+  if (s.status === 'mounted' && s.mountedDrive) return s.mountedDrive;
+  return s.target || (s.drive + ':');
+}
+
 function fillDrives(current) {
   const mine = S.sessions.find(s => s.id === ui.editing.id);
-  const own = mine && mine.status === 'mounted' ? mine.mountedDrive : null;
+  const md = mine && mine.status === 'mounted' ? mine.mountedDrive || '' : '';
+  const own = md.length === 2 && md[1] === ':' ? md[0] : null;
   $('f-drive').innerHTML = 'DEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(d => {
     const used = S.usedDrives.includes(d) && d !== own;
     const other = S.sessions.find(s => s.drive === d && s.id !== ui.editing.id);
@@ -330,7 +357,7 @@ function openDrawer(id) {
   const free = 'PQRSTUVWXYZ'.split('').find(d => !taken.includes(d)) || 'P';
   const v = s || { id: null, name: '', protocol: 'sftp', host: '', port: '2022', user: '', auth: 'password', keyFile: '',
                    drive: free, path: '/', cacheMode: 'off', autoConnect: false, autoReconnect: true,
-                   readOnly: false, hasPwd: false };
+                   readOnly: false, hasPwd: false, mountType: 'network', folder: '' };
   ui.editing = { id: v.id };
   $('dr-title').textContent = s ? s.name : 'Nouvelle session';
   $('dr-sub').textContent = s ? 'Modifier les paramètres de connexion' : 'Paramètres de connexion SFTP';
@@ -341,7 +368,8 @@ function openDrawer(id) {
   $('h-pwd').textContent = v.hasPwd ? 'Laissez vide pour conserver le mot de passe enregistré.' : '';
   $('f-cache').value = v.cacheMode; $('f-auto').checked = v.autoConnect;
   $('f-reco').checked = v.autoReconnect; $('f-ro').checked = v.readOnly;
-  setAuth(v.auth); setProto(v.protocol || 'sftp', false); fillDrives(v.drive);
+  $('f-folder').value = v.folder || '';
+  setAuth(v.auth); setProto(v.protocol || 'sftp', false); fillDrives(v.drive); setMount(v.mountType || 'network');
   $('btn-dup').hidden = !s; $('btn-del').hidden = !s;
   $('test-result').hidden = true;
   document.querySelectorAll('#form .bad').forEach(e => e.classList.remove('bad'));
@@ -360,7 +388,8 @@ function formData() {
            port: $('f-port').value.trim(), user: $('f-user').value.trim(), auth: ui.auth,
            keyFile: $('f-key').value.trim(), pwd: $('f-pwd').value, drive: $('f-drive').value,
            path: $('f-path').value.trim() || '/', cacheMode: $('f-cache').value,
-           autoConnect: $('f-auto').checked, autoReconnect: $('f-reco').checked, readOnly: $('f-ro').checked };
+           autoConnect: $('f-auto').checked, autoReconnect: $('f-reco').checked, readOnly: $('f-ro').checked,
+           mountType: ui.mount || 'network', folder: $('f-folder').value.trim() };
 }
 
 function validate(d) {
@@ -429,6 +458,10 @@ const ACTIONS = {
     f.type = show ? 'text' : 'password'; $('btn-pwd').textContent = show ? 'Masquer' : 'Afficher';
   },
   pickKey: async () => { const r = await api('pickKeyFile'); if (r.ok && r.data) $('f-key').value = r.data; },
+  pickFolder: async () => {
+    const r = await api('pickFolder', { name: $('f-name').value.trim() });
+    if (r.ok && r.data) $('f-folder').value = r.data;
+  },
   saveSession: async () => {
     const d = formData();
     if (!validate(d)) return;
@@ -469,6 +502,8 @@ document.addEventListener('click', e => {
   if (seg) return setAuth(seg.dataset.auth);
   const pr = e.target.closest('#f-proto button');
   if (pr) return setProto(pr.dataset.proto, true);
+  const mt = e.target.closest('#f-mount button');
+  if (mt) return setMount(mt.dataset.mount);
   const chip = e.target.closest('#log-chips .chip');
   if (chip) {
     ui.logLevel = chip.dataset.level;
