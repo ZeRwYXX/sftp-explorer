@@ -4,7 +4,7 @@
 
 **Montez vos serveurs SFTP, FTP et FTPS comme des lecteurs Windows (`P:`, `Q:`…), en un clic.**
 
-![version](https://img.shields.io/badge/version-3.0.0-7c3aed)
+![version](https://img.shields.io/badge/version-3.1.0-7c3aed)
 ![platform](https://img.shields.io/badge/plateforme-Windows%2010%20%2F%2011-0078d4)
 ![python](https://img.shields.io/badge/python-3.12-3776ab)
 ![qt](https://img.shields.io/badge/UI-PyQt5%20%2B%20WebEngine-41cd52)
@@ -20,6 +20,11 @@
 ## ✨ Fonctionnalités
 
 - 🗂️ **Lecteurs réseau natifs** : chaque session est montée sur une lettre de lecteur via [rclone](https://rclone.org) + [WinFsp](https://winfsp.dev), utilisable depuis l'Explorateur et n'importe quel logiciel.
+- 📁 **3 types de montage** par session :
+  - **Lecteur réseau** (`P:` vu comme `\\server\…`) : le comportement historique ;
+  - **Lecteur local** (`P:` vu comme un disque local) ;
+  - **Dossier local** (ex. `C:\Users\vous\SFTP\Serveur`) : un chemin absolu ordinaire.
+  Les deux derniers servent aux outils qui refusent les lecteurs réseau comme dossier de travail (Claude Code, certains IDE, outils de build).
 - 🔌 **SFTP, FTP et FTPS** (TLS implicite sur le port 990, explicite sinon), avec authentification par mot de passe ou **clé privée SSH**.
 - 🔁 **Reconnexion automatique** avec délais progressifs (5 s → 60 s, 10 tentatives) et détection des connexions perdues.
 - 🚀 **Démarrage avec Windows**, réduit dans la zone de notification, avec connexion automatique des sessions choisies.

@@ -71,12 +71,13 @@ class Manager(QObject):
             s = self._find(sid)
             if not s or not isinstance(m, dict):
                 continue
-            proc = core.adopt(m.get("pid", 0), m.get("drive", ""))
+            target = core.normalize_target(m.get("drive", ""))
+            proc = core.adopt(m.get("pid", 0), target)
             if not proc:
                 continue
             r = self._rt(sid)
-            r.update(status="mounted", drive=m["drive"], since=time.time(), proc=proc)
-            self.log(f"Lecteur {m['drive']}: toujours monté — repris", "ok", s["name"])
+            r.update(status="mounted", drive=target, since=time.time(), proc=proc)
+            self.log(f"{core.target_label(target)} toujours monté — repris", "ok", s["name"])
         self._persist_mounts()
 
     # --- état pour l'UI ----------------------------------------------------
@@ -85,7 +86,7 @@ class Manager(QObject):
         for s in self.sessions:
             r = self._rt(s["id"])
             pub = {k: v for k, v in s.items() if k != "pwd"}
-            pub.update(hasPwd=bool(s.get("pwd")), status=r["status"], mountedDrive=r["drive"],
+            pub.update(target=core.mount_target(s), hasPwd=bool(s.get("pwd")), status=r["status"], mountedDrive=r["drive"],
                        since=r["since"], error=r["error"], attempt=r["attempt"],
                        latency=r["latency"], retryAt=r["retryAt"])
             sessions.append(pub)
@@ -163,6 +164,10 @@ class Manager(QObject):
         elif data.get("clearPwd"):
             merged["pwd"] = ""
         merged = store.normalize_session(merged)
+        target = core.mount_target(merged)
+        if core.is_folder_target(target):
+            if any(core.mount_target(x).lower() == target.lower() and x["id"] != merged["id"] for x in self.sessions):
+                raise ValueError(f"Une autre session est déjà montée dans {target}.")
         if cur:
             self.sessions[self.sessions.index(cur)] = merged
         else:
@@ -189,6 +194,7 @@ class Manager(QObject):
         if not s:
             return
         copy = dict(s); copy["id"] = store.new_id(); copy["autoConnect"] = False
+        copy["folder"] = ""  # dossier par défaut basé sur le nouveau nom (pas deux montages au même endroit)
         names = {x["name"].lower() for x in self.sessions}
         base = s["name"] + " (copie)"; name = base; i = 2
         while name.lower() in names:
@@ -217,7 +223,7 @@ class Manager(QObject):
         cancel = threading.Event()
         r.update(status="connecting", error="", cancel=cancel, retryAt=0)
         host = core.clean_host(s["host"])
-        self.log(f"Connexion {s['user']}@{host}:{s['port']} → {s['drive']}: …", "info", s["name"])
+        self.log(f"Connexion {s['user']}@{host}:{s['port']} → {core.mount_target(s)} …", "info", s["name"])
         self.emit_state()
         sess = dict(s); pwd = store.unprotect(s.get("pwd", ""))
 
@@ -237,11 +243,12 @@ class Manager(QObject):
             if proc: self._bg(lambda: core.kill_proc(proc))
             return
         if ok:
-            r.update(status="mounted", drive=s["drive"], since=time.time(), proc=proc,
+            target = core.mount_target(s)
+            r.update(status="mounted", drive=target, since=time.time(), proc=proc,
                      attempt=0, error="", latency=latency)
             self._persist_mounts()
-            self.log(f"Lecteur {s['drive']}: monté ({latency} ms)", "ok", s["name"])
-            self.notify.emit(s["name"], f"Connecté — lecteur {s['drive']}:")
+            self.log(f"{core.target_label(target)} monté ({latency} ms)", "ok", s["name"])
+            self.notify.emit(s["name"], f"Connecté — {core.target_label(target).lower()}")
             if self.settings.get("openOnMount") and not auto:
                 self.open_drive(sid)
         else:
@@ -275,13 +282,13 @@ class Manager(QObject):
         r["token"] += 1
         if r["cancel"]:
             r["cancel"].set()
-        was, drive, proc = r["status"], r["drive"] or s["drive"], r["proc"]
+        was, drive, proc = r["status"], r["drive"] or core.mount_target(s), r["proc"]
         r.update(status="idle", drive="", since=0, proc=None, error="", attempt=0, retryAt=0)
         if was in ("mounted", "dead"):
             self._bg(lambda: core.do_unmount(drive, proc))
             self._persist_mounts()
             if not quiet:
-                self.log(f"Lecteur {drive}: démonté", "warn", s["name"])
+                self.log(f"{core.target_label(drive)} démonté", "warn", s["name"])
         elif not quiet:
             self.log("Connexion annulée", "warn", s["name"])
         self.emit_state()
@@ -314,8 +321,8 @@ class Manager(QObject):
                 continue
             drive = r["drive"]
             r.update(status="dead", proc=None, error="Connexion perdue", since=0)
-            self.log(f"Lecteur {drive}: connexion perdue", "err", s["name"])
-            self.notify.emit(s["name"], f"Connexion perdue — lecteur {drive}:")
+            self.log(f"{core.target_label(drive)} : connexion perdue", "err", s["name"])
+            self.notify.emit(s["name"], f"Connexion perdue — {core.target_label(drive).lower()}")
             self._bg(lambda d=drive: core.do_unmount(d))
             if s.get("autoReconnect"):
                 self._schedule_retry(s["id"])
@@ -352,7 +359,8 @@ class Manager(QObject):
         r = self.rt.get(sid)
         try:
             if r and r["status"] == "mounted":
-                os.startfile(f"{r['drive']}:\\")
+                t = r["drive"]
+                os.startfile(t if core.is_folder_target(t) else t + "\\")
         except Exception as e:
             self.log(f"Ouverture impossible : {e}", "err")
 
@@ -386,6 +394,7 @@ class Manager(QObject):
 
     def purge_all(self):
         procs = [r["proc"] for r in self.rt.values() if r["proc"] is not None]
+        folders = [r["drive"] for r in self.rt.values() if r["drive"] and core.is_folder_target(r["drive"])]
         for r in self.rt.values():
             r["token"] += 1
             if r["cancel"]:
@@ -397,6 +406,7 @@ class Manager(QObject):
 
         def work():
             core.purge_all_mounts(procs)
+            for f in folders: core.do_unmount(f)
             self._main(lambda: (self.log("Tous les lecteurs réseau ont été supprimés", "warn"),
                                 self.emit_state()))
         self._bg(work)

@@ -74,8 +74,11 @@ SESSION_DEFAULTS = {
     "auth": "password", "keyFile": "", "drive": "P", "path": "/",
     "autoConnect": False, "autoReconnect": True,
     "cacheMode": "off", "readOnly": False,
+    # network = lecteur réseau (\\server\…) · local = lecteur local (disque fixe) · folder = dossier local
+    "mountType": "network", "folder": "",
 }
 CACHE_MODES = ("off", "minimal", "writes", "full")
+MOUNT_TYPES = ("network", "local", "folder")
 PROTOCOLS = ("sftp", "ftp", "ftps")
 
 
@@ -98,6 +101,9 @@ def normalize_session(s):
         out["protocol"] = "sftp"
     if out["protocol"] != "sftp":
         out["auth"] = "password"
+    if out["mountType"] not in MOUNT_TYPES:
+        out["mountType"] = "network"
+    out["folder"] = str(out["folder"] or "").strip().strip('"')
     return out
 
 
